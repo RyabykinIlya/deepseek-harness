@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../api/remote-access/tsconfig.client.json"
+    },
+    {
       "path": "../../api/remotes/tsconfig.client.json"
     },
     {
@@ -31,6 +34,9 @@
     },
     {
       "path": "../../client/resources"
+    },
+    {
+      "path": "../../client/ui-context-menu/tsconfig.json"
     },
     {
       "path": "../../client/ui-conversation/tsconfig.client.json"

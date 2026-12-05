@@ -1,7 +1,8 @@
 /**
  * Lifecycle of the Threads browser half: mounts the `threads` Remote namespace
  * and registers the roster, the Thread chat resources, the sidebar Thread row
- * actions, the frame-wide action feedback host, and the New Project action.
+ * actions, the frame-wide action feedback host, the New Project action, and the
+ * Continue-as-Project Session command.
  * The generated Remote contribution is passed in so this module needs no
  * built artifact, and so the shipped Remote assembly (`dsh-api-remotes`)
  * never depends on this experimental package.
@@ -13,14 +14,13 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ThreadsHeaderAction, type ThreadsRosterInjected } from './ThreadsHeaderAction.tsx'
 import { ProjectTokenUsage, type ProjectTokensInjected } from './ProjectTokenUsage.tsx'
 import {
-  ContinueAsProjectMenuItem, type ContinueAsProjectInjected,
-} from './project/ContinueAsProjectMenuItem.tsx'
-import {
   NewProjectFooterAction, type NewProjectInjected, type NewProjectResult,
 } from './project/NewProjectFooterAction.tsx'
+import { IconProjectAddOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { toActionResult, toLibraryResult, toMemoryResult } from './actions.ts'
 import { createThreadsFeedbackStore } from './feedback.ts'
 import { projectAgentPreset } from './project.ts'
+import { continueAsProjectDecision, continueAsProjectFailure } from './project/continue-as-project.ts'
 import type { Config as ThreadsConfig } from './config.ts'
 import { ThreadHeaderAction } from './ThreadChatHeader.tsx'
 import { ThreadActionOverlays, type ThreadsOverlayInjected } from './ThreadActionOverlays.tsx'
@@ -33,6 +33,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+// Type-only: the `contextMenus` service and its contribution contract.
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
+// Type-only: the `remoteAccess` service whose per-endpoint answer gates the command.
+import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 // Type-only: pulls the `ctx.remote` merge and the Host namespace declarations
 // (`subagents`, `agentPresets`) into this program.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
@@ -43,9 +47,12 @@ import type {} from '@deepseek-ai/dsh-experimental-project-memory/remote'
 import type { ProjectId } from './memory-types.ts'
 import { de, en, es, fr, ja, NS, pt, ru, zh } from './locales.ts'
 
+/** Key this package registers its glyph under in the shared `contextMenu.icon` slot. */
+const CONTINUE_AS_PROJECT_ICON = 'threads.project'
+
 /** Services the mount needs before it can run; `remote.threads` is provided by the mount itself. */
 export const inject = [
-  'sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight',
+  'sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight', 'contextMenus', 'remoteAccess',
   'remote', 'remote.agentPresets', 'remote.subagents',
 ]
 
@@ -279,45 +286,63 @@ function registerThreads(ctx: ClientContext, config: ThreadsConfig): void {
       inject: newProjectActions,
     }, NewProjectFooterAction),
   )
-  // The Session menu row is the inverse entry: a conversation that already
+  // The Session command is the inverse entry: a conversation that already
   // exists becomes a Project by forking itself under the Project preset,
   // because a started Session can no longer switch composition directly.
-  ctx.slots.inject(
-    'sidebar.workspaces.session.menu.item',
-    () => ctx.slots.register({
-      name: 'sidebar.workspaces.session.menu.item',
-      id: 'continue-as-project',
-      // After the built-in fork row (ui-workspace's context menu registers it
-      // at 300) and before the session-id row (450): the same verb as a fork,
-      // aimed at a Project composition.
-      order: 350,
-      locale: NS,
-      inject: (): ContinueAsProjectInjected => ({
+  // It registers as a structured menu contribution rather than as a legacy
+  // component row: the shared menu owns row geometry, keyboard traversal, and
+  // ordering, and its `order` places the command beside the built-in fork.
+  ctx.slots.inject('contextMenu.icon', () => ctx.slots.register(
+    { name: 'contextMenu.icon', key: CONTINUE_AS_PROJECT_ICON },
+    IconProjectAddOutlineRegular,
+  ))
+  ctx.effect(() => ctx.contextMenus.register({
+    id: 'session.continueAsProject',
+    target: 'session',
+    // After the built-in fork (300) and before Copy session ID (450): the same
+    // verb as a fork, aimed at a composition instead of a copy.
+    order: 310,
+    observe: ({ sessionId }) => [
+      ctx.sessions.list,
+      ctx.locale,
+      ctx.remoteAccess.source('session', sessionId, 'session/fork'),
+    ],
+    resolve: ({ sessionId }) => {
+      const summary = ctx.sessions.list.getSnapshot().byId[sessionId]
+      const decision = continueAsProjectDecision({
+        facts: summary === undefined ? undefined : {
+          agentPreset: summary.projectionValues?.agentPreset,
+          blank: summary.blank,
+          running: summary.running,
+        },
         projectAgentPresets,
-        continueAsProject: async (sessionId, preset) => {
-          // The component renders no row without a configured preset, and the
-          // action refuses the same state so a direct call cannot fork under
-          // an empty configuration either.
-          if (!projectAgentPresets.includes(preset)) return { ok: false, reason: 'unconfigured' }
+        // Formatting the fork of this Session is what the access policy gates;
+        // a read-only share must not offer a composition change.
+        allowed: ctx.remoteAccess.source('session', sessionId, 'session/fork').getSnapshot(),
+      })
+      if (decision.kind === 'absent') return []
+      const t = ctx.locale.bind(NS)
+      return [{
+        id: 'continueAsProject',
+        label: t('project.convert'),
+        icon: { key: CONTINUE_AS_PROJECT_ICON },
+        ...decision.disabled ? { disabled: true } : {},
+        run: async () => {
           try {
-            // `forkSession` keeps the source view open; the child opens as the
-            // Project the coordinator contract composes, with the source's
-            // completed-turn history as its inherited prefix.
-            const childId = await ctx.uiWorkspace.forkSession(sessionId, undefined, { agentPreset: preset })
+            // The source view stays open: this is a branch, not a move.
+            const childId = await ctx.uiWorkspace.forkSession(sessionId, undefined, {
+              agentPreset: decision.preset,
+            })
             ctx.uiWorkspace.openSession(childId)
-            return { ok: true }
           } catch (error: unknown) {
-            const message = error instanceof Error ? error.message : String(error)
-            const code = (error as { rpcError?: { code?: string } }).rpcError?.code
-            if (code === 'agent-preset/not-found' || code === 'agent-preset/invalid') {
-              return { ok: false, reason: 'preset-not-found', preset }
-            }
-            return { ok: false, reason: 'fork-failed', message }
+            // The row is gone by the time this settles, so the refusal is
+            // published into the frame-wide notice instead of the menu.
+            ctx.contextMenus.notify(continueAsProjectFailure(error, decision.preset, t), false)
           }
         },
-      }),
-    }, ContinueAsProjectMenuItem),
-  )
+      }]
+    },
+  }), 'threads: continue as project command')
   ctx.slots.inject(
     'sidebar.workspaces.thread.row.action',
     () => ctx.slots.register({
