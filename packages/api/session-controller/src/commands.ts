@@ -279,8 +279,9 @@ export class SessionCommandController {
     // lock cannot refuse a started inherited history; the prefix then replays
     // under the new composition, whose tool changes the request loop records
     // as its own header series.
+    const requestedPreset = request.agentPreset
     const composition = await this.agents.composeAgent(
-      request.agentPreset ?? this.agents.presetForObservation(source),
+      requestedPreset ?? this.agents.presetForObservation(source),
     )
     try {
       const { provider, model } = this.ctx.agentDefaultModel.currentSelection()
@@ -296,7 +297,18 @@ export class SessionCommandController {
             : { agentPreset: composition.agentPreset }),
         },
         agentOptions: { provider, model },
-        setup: composition.setup,
+        setup: async (agentCtx, agent) => {
+          await composition.setup(agentCtx, agent)
+          // The inherited prefix ends with the source's own selection event, and
+          // the `agentPreset` projection folds the whole log over the header, so
+          // a child composing another preset records its own selection. Without
+          // it the projection reads the inherited source preset, and both the
+          // client's Project identity and every later cold resume compose the
+          // wrong one.
+          if (requestedPreset !== undefined) {
+            agent.session.append('agent-preset/selected', { agentPreset: requestedPreset })
+          }
+        },
       })
     } catch (error) {
       throw new RemoteError(
