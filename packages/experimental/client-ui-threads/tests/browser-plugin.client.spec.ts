@@ -24,9 +24,10 @@ import { Config } from '../src/client/config.ts'
 type IResources = { register: () => () => void }
 import {
   fake, newProjectInjected, overlayInjected, rosterInjectedFor, sidebarThreadActionsInjected, threadActionsInjected,
-  tokensInjected,
+  tokensInjected, continueAsProjectInjected,
 } from './support.client.ts'
 import { inject, mountThreads } from '../src/client/mount.ts'
+import { ContinueAsProjectMenuItem, type ContinueAsProjectInjected } from '../src/client/project/ContinueAsProjectMenuItem.tsx'
 
 const sid = (id: string) => id as SessionId
 const tid = (id: string) => toThreadId(id)
@@ -57,6 +58,10 @@ function sessionsWith(sessions: SessionSummary[]) {
       actionCalls.push({ method: 'create', args: [opts] })
       return Promise.resolve(sid('new-project'))
     },
+    forkSession: (source: SessionId, options?: { agentPreset?: string }): Promise<SessionId> => {
+      actionCalls.push({ method: 'forkSession', args: [source, options] })
+      return Promise.resolve(sid('project-child'))
+    },
     refreshProjections: (parentSessionId: SessionId) => {
       actionCalls.push({ method: 'refreshProjections', args: [parentSessionId] })
       return Promise.resolve()
@@ -74,6 +79,7 @@ async function provideSlotFaces(ctx: Context): Promise<void> {
       // Stand-ins for the seats ui-layout and ui-workspace declare in the app.
       'shell.overlay': { kind: 'list', scope: 'root' },
       'sidebar.workspaces.thread.row.action': { kind: 'list', scope: 'root' },
+      'sidebar.workspaces.session.menu.item': { kind: 'list', scope: 'root' },
     },
   } as never, () => null)
 }
@@ -121,6 +127,8 @@ async function fullBench(
     openSession: (target: SessionId) => {
       face.actionCalls.push({ method: 'openSession', args: [target] })
     },
+    forkSession: (source: SessionId, _onCreated: undefined, options?: { agentPreset?: string }) =>
+      face.forkSession(source, options),
   } as never)
   ctx.provide('sidebarRight', {
     openResource: (address: string, options: unknown) => {
@@ -654,5 +662,90 @@ describe('New Project footer action', () => {
     })
     await expect(startProjectOf(ctx)('ws/1' as WorkspaceId)).resolves.toEqual(expected)
     expect(face.actionCalls.map(call => call.method)).toEqual(['create', 'select'])
+  })
+})
+
+describe('Continue as Project session menu row', () => {
+  /** The menu entry as the slot registry holds it. */
+  function continueEntry(ctx: Context) {
+    return ctx.slots.entries('sidebar.workspaces.session.menu.item')
+      .find(candidate => candidate.component === ContinueAsProjectMenuItem)!
+  }
+  function continueAsProjectOf(ctx: Context): ContinueAsProjectInjected['continueAsProject'] {
+    return continueAsProjectInjected(continueEntry(ctx).inject).continueAsProject
+  }
+
+  it('registers in the Session menu after the fork row, in its own locale', async () => {
+    const { ctx } = await fullBench(PROJECT, ['project'])
+    const entry = continueEntry(ctx)
+    expect(entry.options.id).toBe('continue-as-project')
+    expect(entry.locale).toBe('threads')
+    // After the built-in fork row (ui-workspace registers it at 300) and
+    // before the session-id row (450): the same verb as a fork, aimed at a
+    // Project composition.
+    expect(entry.options.order).toBe(350)
+  })
+
+  it('forks the Session under the configured Project preset and opens the child', async () => {
+    const { ctx, face } = await fullBench(PROJECT, ['project'])
+    await expect(continueAsProjectOf(ctx)(sid('project'), 'project')).resolves.toEqual({ ok: true })
+    expect(face.actionCalls).toEqual([
+      { method: 'forkSession', args: [sid('project'), { agentPreset: 'project' }] },
+      { method: 'openSession', args: [sid('project-child')] },
+    ])
+  })
+
+  it('is handed the same configured Project presets the roster recognizes with', async () => {
+    const { ctx } = await fullBench(PROJECT, ['team', 'project'])
+    const injected = continueAsProjectInjected(continueEntry(ctx).inject)
+    expect(injected.projectAgentPresets).toEqual(['team', 'project'])
+  })
+
+  it('reports an absent preset without forking', async () => {
+    const { ctx, face } = await fullBench(PROJECT, [])
+    await expect(continueAsProjectOf(ctx)(sid('project'), 'project'))
+      .resolves.toEqual({ ok: false, reason: 'unconfigured' })
+    expect(face.actionCalls).toEqual([])
+  })
+
+  it.each([
+    ['agent-preset/not-found', { ok: false, reason: 'preset-not-found', preset: 'project' }],
+    ['agent-preset/invalid', { ok: false, reason: 'preset-not-found', preset: 'project' }],
+  ])('maps a refused preset %s without opening anything', async (code, expected) => {
+    const face = sessionsWith(PROJECT)
+    const rejection: Error & { rpcError: { code: string } } = Object.assign(new Error('refused'), { rpcError: { code } })
+    face.forkSession = () => {
+      face.actionCalls.push({ method: 'forkSession', args: [sid('project'), undefined] })
+      return Promise.reject(rejection)
+    }
+    const { ctx } = await fullBench(PROJECT, ['project'], {}, face)
+    await expect(continueAsProjectOf(ctx)(sid('project'), 'project')).resolves.toEqual(expected)
+    expect(face.actionCalls.map(call => call.method)).toEqual(['forkSession'])
+  })
+
+  it('reports a failed fork with its message and opens nothing', async () => {
+    const face = sessionsWith(PROJECT)
+    face.forkSession = () => {
+      face.actionCalls.push({ method: 'forkSession', args: [sid('project'), undefined] })
+      return Promise.reject(new Error('pipe closed'))
+    }
+    const { ctx } = await fullBench(PROJECT, ['project'], {}, face)
+    await expect(continueAsProjectOf(ctx)(sid('project'), 'project'))
+      .resolves.toEqual({ ok: false, reason: 'fork-failed', message: 'pipe closed' })
+    expect(face.actionCalls.map(call => call.method)).toEqual(['forkSession'])
+  })
+
+  it('reports a fork that failed with a non-Error reason', async () => {
+    const face = sessionsWith(PROJECT)
+    face.forkSession = () => {
+      face.actionCalls.push({ method: 'forkSession', args: [sid('project'), undefined] })
+      // A Host rejection is not guaranteed to be an Error; the outcome must carry whatever it was.
+      // oxlint-disable-next-line prefer-promise-reject-errors
+      return Promise.reject('pipe closed')
+    }
+    const { ctx } = await fullBench(PROJECT, ['project'], {}, face)
+    await expect(continueAsProjectOf(ctx)(sid('project'), 'project'))
+      .resolves.toEqual({ ok: false, reason: 'fork-failed', message: 'pipe closed' })
+    expect(face.actionCalls.map(call => call.method)).toEqual(['forkSession'])
   })
 })

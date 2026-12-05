@@ -1253,6 +1253,18 @@ describe('remaining branches', () => {
     expect(manager.getListSnapshot().items[0]).not.toHaveProperty('parentSessionId')
   })
 
+  it.for([undefined, 'project'])('forwards fork child preset %s to the Remote request', async (agentPreset, { mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    onTestFinished(() => manager.dispose())
+    remote.session.fork.mockResolvedValueOnce(ok({ sessionId: S2 }))
+    const preset = agentPreset === undefined ? {} : { agentPreset }
+
+    await expect(manager.fork({ sessionId: S1, atSeq: SessionSeq(7), ...preset }))
+      .resolves.toEqual(ok({ sessionId: S2 }))
+
+    expect(remote.session.fork).toHaveBeenCalledExactlyOnceWith({ sessionId: S1, atSeq: 7, ...preset })
+  })
+
   it('reconciles a fork child published before workspace attachment fails', async ({ mock, remote }) => {
     remote.session.fork.mockResolvedValue(err(new RemoteError('session/workspace-attach-failed', 'forked but unattached', {
       sessionId: S2, workspaceId: 'w1',

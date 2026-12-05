@@ -120,6 +120,13 @@ That seat was chosen deliberately. `conversation.hero.agentPreset` is a single-o
 
 Creating it is three steps, in this order: `ctx.sessions.create({ workspaceId })`, then `ctx.remote.agentPresets.select(sessionId, preset)` while the Session is still blank, then the open. Creation carries no preset — a client cannot ask for one — and the composition is chosen the same way the agent-preset picker stages one, before the first turn. The Session is opened only after the selection takes, so a Project's first prompt never runs under the default composition. A failure is reported in a warning toast naming the cause: no configured preset, no Workspace to create in, a refused creation, a preset the deployment does not have, or a Session that already started and is locked. A created-then-refused Session is deliberately left open for the user rather than silently deleted.
 
+<a id="continuing-as-a-project"></a>
+### Continuing an existing conversation as a Project
+
+A started Session can no longer switch composition — the Host refuses a preset selection after the first turn — but its conversation can become a Project through a fork. A `Continue as Project` row in the Session's sidebar `...` menu forks the Session into a child composed from the configured Project preset and opens it: the coordinator starts with the conversation the user already had, as its inherited event prefix, and the source Session stays untouched as the branch it was forked from. The row sits after the built-in fork row and before the session-id row, because it is the same verb aimed at a composition instead of a copy.
+
+The row renders nothing for a Session that is already a Project (its menu belongs to the Project itself) or still blank (a blank Session picks its preset directly, and a fork would add nothing). It disables itself while its fork is in flight, and a failure — a preset the deployment does not have, or a refused fork — is reported in a warning toast, because the menu closes on click and cannot host it.
+
 <a id="thread-header"></a>
 ### Thread header
 
@@ -187,6 +194,7 @@ Liveness is also not durable, so it cannot come from the row: `roster.ts` merges
 | [`src/client/actions.ts`](src/client/actions.ts) | The action outcome type shared between the Remote calls and the rows |
 | [`src/client/project.ts`](src/client/project.ts) | Which session is a Project, which preset a new one composes, and which Workspace it is created in |
 | [`src/client/project/NewProjectFooterAction.tsx`](src/client/project/NewProjectFooterAction.tsx) | The `sidebar.footer.action` button that starts a Project |
+| [`src/client/project/ContinueAsProjectMenuItem.tsx`](src/client/project/ContinueAsProjectMenuItem.tsx) | The Session `...` menu row that forks a started conversation into a Project |
 | [`src/client/config.ts`](src/client/config.ts) | `projectAgentPresets`, the one deployment-configured fact |
 | [`src/client/thread-chat/index.tsx`](src/client/thread-chat/index.tsx) | The Thread chat address, resource provider, Sidebar tab, and embedded Conversation |
 | [`src/client/locales.ts`](src/client/locales.ts) | The `threads` dictionaries (zh is the key-set source of truth) |
@@ -237,6 +245,7 @@ Nothing here enters a model request, so provider cache reuse is unaffected.
 - **One Session per Thread.** `threadSessionId()` assumes a Thread is a Session. A provider that keeps a Thread outside the Session catalog would need its own resolution step.
 - **No ordering beyond creation order.** Rows follow the projection's durable creation order; there is no recency or activity sort.
 - **One Project preset per deployment.** `projectAgentPresets` recognizes several presets but a New Project action always composes the first.
+- **A Project is never a plain rename away.** `Continue as Project` forks: the source conversation stays as it was and the Project is its branch. Switching a started Session's composition in place is a Host refusal, and this package does not attempt to bypass it.
 - **New Project needs an existing Session to pick a Workspace.** With no Workspaces at all the button reports that instead of asking for a directory; creating a Workspace is the Workspace browser's job.
 - **Library is read-only.** It has no add, edit, or delete; the Memory view is the only mutable surface here, and the Host stamps its entries with the `user` author.
 - **The token ledger counts only published readings.** It is a sum of projection values, so a Thread whose block has not reached the client yet is missing from the figure until it does. Nothing here reads a Thread's log on demand to fill that gap.

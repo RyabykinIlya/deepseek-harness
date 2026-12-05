@@ -6,6 +6,7 @@ import type { ThreadActionsInjected } from '../src/client/ThreadActions.tsx'
 import type { ThreadsRosterInjected } from '../src/client/ThreadsHeaderAction.tsx'
 import type { ProjectTokensInjected } from '../src/client/ProjectTokenUsage.tsx'
 import type { NewProjectInjected } from '../src/client/project/NewProjectFooterAction.tsx'
+import type { ContinueAsProjectInjected } from '../src/client/project/ContinueAsProjectMenuItem.tsx'
 import type { ThreadActionOverlaysProps, ThreadsOverlayInjected } from '../src/client/ThreadActionOverlays.tsx'
 import type { SidebarThreadActionInjected } from '../src/client/SidebarThreadAction.tsx'
 import type { ThreadsFeedbackHandle, ThreadsFeedbackState } from '../src/client/feedback.ts'
@@ -69,6 +70,17 @@ export function threadActionsInjected(inject: StoredInject): ThreadActionsInject
  */
 export function newProjectInjected(inject: StoredInject): NewProjectInjected {
   const call = inject as (() => NewProjectInjected) | undefined
+  if (call === undefined) throw new Error('entry has no inject')
+  return call()
+}
+
+/**
+ * Call the Continue-as-Project entry's argument-less `inject`.
+ * @param inject - the entry's `inject` function.
+ * @returns the injected fork action and Project presets.
+ */
+export function continueAsProjectInjected(inject: StoredInject): ContinueAsProjectInjected {
+  const call = inject as (() => ContinueAsProjectInjected) | undefined
   if (call === undefined) throw new Error('entry has no inject')
   return call()
 }

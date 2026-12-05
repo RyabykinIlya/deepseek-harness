@@ -532,17 +532,20 @@ export class SessionManager {
    * preserve it or lower it after an exact cut before the first `turn/start`;
    * the fork has no durable source relationship. A child published before Workspace
    * attachment fails is also reconciled into the list.
-   * @param opts - source session, optional exact inclusive boundary seq, and permission to start migration.
+   * @param opts - source session, optional exact inclusive boundary seq, optional
+   *   permission to start migration, and an optional Agent preset the child
+   *   composes instead of the source's.
    * @returns the fork result (the child session id).
    */
   async fork(
-    opts: { sessionId: SessionId; atSeq?: SessionSeq; allowMigration?: boolean },
+    opts: { sessionId: SessionId; atSeq?: SessionSeq; allowMigration?: boolean; agentPreset?: string },
   ): Promise<RemoteResult<{ sessionId: SessionId }>> {
     const source = this.summaries.find(s => s.sessionId === opts.sessionId)
     const result = await this.remote.session.fork({
       sessionId: opts.sessionId,
       ...opts.atSeq === undefined ? {} : { atSeq: opts.atSeq },
       ...opts.allowMigration === undefined ? {} : { allowMigration: opts.allowMigration },
+      ...opts.agentPreset === undefined ? {} : { agentPreset: opts.agentPreset },
     })
     const childId = result.ok
       ? result.value.sessionId

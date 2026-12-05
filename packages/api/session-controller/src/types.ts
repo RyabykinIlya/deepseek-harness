@@ -313,6 +313,14 @@ export interface SessionForkRequest {
   readonly atSeq?: number
   /** False asks the Host to check for required migration before forking. Defaults to true. */
   readonly allowMigration?: boolean
+  /**
+   * Agent preset the child composes instead of the source's, for forking a
+   * started Session into a different composition. Omission inherits the
+   * source's preset. Applies at child creation, where the preset lock cannot
+   * refuse a started history; the recorded prefix replays under the new
+   * composition's tools and prompts.
+   */
+  readonly agentPreset?: string
 }
 
 /** Identity of a newly forked Session. */

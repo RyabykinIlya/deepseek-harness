@@ -224,7 +224,9 @@ export class SessionCommandController {
    * Create a new ordinary Session from an exact event prefix. An explicit
    * `atSeq` is the inclusive cut; an omitted value selects the latest
    * completed-turn prefix. An open cut receives synthetic fork closers.
-   * @param request - source Session and optional exact event boundary.
+   * @param request - source Session, optional exact event boundary, optional
+   *   migration preflight choice, and an optional Agent preset the child
+   *   composes instead of the source's.
    * @returns the new Session identity.
    */
   async fork(request: SessionForkRequest): Promise<SessionForkValue> {
@@ -273,7 +275,13 @@ export class SessionCommandController {
       )
     }
     const childId = brandString<SessionId>(`session-${randomUUID()}`)
-    const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
+    // A named preset composes the child directly at creation, where the blank
+    // lock cannot refuse a started inherited history; the prefix then replays
+    // under the new composition, whose tool changes the request loop records
+    // as its own header series.
+    const composition = await this.agents.composeAgent(
+      request.agentPreset ?? this.agents.presetForObservation(source),
+    )
     try {
       const { provider, model } = this.ctx.agentDefaultModel.currentSelection()
       await this.ctx.agents.create({

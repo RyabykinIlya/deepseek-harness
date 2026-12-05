@@ -13,6 +13,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ThreadsHeaderAction, type ThreadsRosterInjected } from './ThreadsHeaderAction.tsx'
 import { ProjectTokenUsage, type ProjectTokensInjected } from './ProjectTokenUsage.tsx'
 import {
+  ContinueAsProjectMenuItem, type ContinueAsProjectInjected,
+} from './project/ContinueAsProjectMenuItem.tsx'
+import {
   NewProjectFooterAction, type NewProjectInjected, type NewProjectResult,
 } from './project/NewProjectFooterAction.tsx'
 import { toActionResult, toLibraryResult, toMemoryResult } from './actions.ts'
@@ -275,6 +278,45 @@ function registerThreads(ctx: ClientContext, config: ThreadsConfig): void {
       locale: NS,
       inject: newProjectActions,
     }, NewProjectFooterAction),
+  )
+  // The Session menu row is the inverse entry: a conversation that already
+  // exists becomes a Project by forking itself under the Project preset,
+  // because a started Session can no longer switch composition directly.
+  ctx.slots.inject(
+    'sidebar.workspaces.session.menu.item',
+    () => ctx.slots.register({
+      name: 'sidebar.workspaces.session.menu.item',
+      id: 'continue-as-project',
+      // After the built-in fork row (ui-workspace's context menu registers it
+      // at 300) and before the session-id row (450): the same verb as a fork,
+      // aimed at a Project composition.
+      order: 350,
+      locale: NS,
+      inject: (): ContinueAsProjectInjected => ({
+        projectAgentPresets,
+        continueAsProject: async (sessionId, preset) => {
+          // The component renders no row without a configured preset, and the
+          // action refuses the same state so a direct call cannot fork under
+          // an empty configuration either.
+          if (!projectAgentPresets.includes(preset)) return { ok: false, reason: 'unconfigured' }
+          try {
+            // `forkSession` keeps the source view open; the child opens as the
+            // Project the coordinator contract composes, with the source's
+            // completed-turn history as its inherited prefix.
+            const childId = await ctx.uiWorkspace.forkSession(sessionId, undefined, { agentPreset: preset })
+            ctx.uiWorkspace.openSession(childId)
+            return { ok: true }
+          } catch (error: unknown) {
+            const message = error instanceof Error ? error.message : String(error)
+            const code = (error as { rpcError?: { code?: string } }).rpcError?.code
+            if (code === 'agent-preset/not-found' || code === 'agent-preset/invalid') {
+              return { ok: false, reason: 'preset-not-found', preset }
+            }
+            return { ok: false, reason: 'fork-failed', message }
+          }
+        },
+      }),
+    }, ContinueAsProjectMenuItem),
   )
   ctx.slots.inject(
     'sidebar.workspaces.thread.row.action',
