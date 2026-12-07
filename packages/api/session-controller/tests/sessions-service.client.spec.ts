@@ -946,6 +946,20 @@ describe('fork', () => {
     expect(b.mock.log.requests(FOLLOW)).toHaveLength(0)
   })
 
+  it('forwards the child preset without opening the source', async ({ bench }) => {
+    const b = bench()
+    b.mock.remote.session.fork.mockResolvedValueOnce(ok({ sessionId: sid('child') }))
+    const source = sid('source')
+
+    await expect(b.svc.fork({ sessionId: source, atSeq: 7, agentPreset: 'project' })).resolves.toBe(sid('child'))
+
+    expect(b.mock.remote.session.fork).toHaveBeenCalledExactlyOnceWith({
+      sessionId: source, atSeq: 7, agentPreset: 'project',
+    })
+    expect(b.svc.binding(source)).toBeUndefined()
+    expect(b.mock.log.requests(FOLLOW)).toHaveLength(0)
+  })
+
   it('preserves the Host migration refusal without creating or opening a Session', async ({ bench }) => {
     const b = bench()
     const source = sid('source')

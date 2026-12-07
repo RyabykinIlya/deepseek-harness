@@ -120,6 +120,25 @@ That seat was chosen deliberately. `conversation.hero.agentPreset` is a single-o
 
 Creating it is three steps, in this order: `ctx.sessions.create({ workspaceId })`, then `ctx.remote.agentPresets.select(sessionId, preset)` while the Session is still blank, then the open. Creation carries no preset — a client cannot ask for one — and the composition is chosen the same way the agent-preset picker stages one, before the first turn. The Session is opened only after the selection takes, so a Project's first prompt never runs under the default composition. A failure is reported in a warning toast naming the cause: no configured preset, no Workspace to create in, a refused creation, a preset the deployment does not have, or a Session that already started and is locked. A created-then-refused Session is deliberately left open for the user rather than silently deleted.
 
+<a id="continuing-as-a-project"></a>
+### Continuing an existing conversation as a Project
+
+A started Session can no longer switch composition — the Host refuses a preset selection after the first turn — but its conversation can become a Project through a fork. `Continue as Project` in the Session's sidebar `...` menu forks the Session into a child composed from the configured Project preset and opens it: the coordinator starts with the conversation the user already had, as its inherited event prefix, and the source Session stays untouched as the branch it was forked from.
+
+The command is registered as a structured menu contribution under the `session` target at order `310`, not as a legacy component row: the shared menu owns row geometry, keyboard traversal, and ordering, so the command sits beside the built-in fork and needs no styling of its own. Its glyph reaches the shared keyed icon seat.
+
+Every gate is a fact the command cannot override, and each one hides the row rather than offering a refusal:
+
+| Gate | Why the row is absent |
+|---|---|
+| No configured Project preset | there is no composition to fork into |
+| `session/fork` refused by the access policy | a read-only share must not change composition |
+| `agentPreset` not read yet | the Session cannot be told apart from a Project, and offering the command there is how a Project ends up offering itself |
+| The Session already is a Project | its menu belongs to the Project itself |
+| The Session has not started | a blank Session selects its preset directly, and a fork needs one completed turn to cut at |
+
+While a turn runs the row renders disabled rather than absent, because a fork carries only completed turns: the in-flight exchange is not part of the child. Failures are published into the frame-wide notice, never the menu, which is already gone when the fork settles: a missing or broken preset, a source the Host must migrate before forking, and any other refusal each report their own cause.
+
 <a id="thread-header"></a>
 ### Thread header
 
@@ -182,11 +201,12 @@ Liveness is also not durable, so it cannot come from the row: `roster.ts` merges
 | [`src/client/useThreadRoster.ts`](src/client/useThreadRoster.ts) | The merged Thread rows and load state of one Project, for both surfaces |
 | [`src/client/token-usage.ts`](src/client/token-usage.ts) | The `tokenUsage` fold over a Project and its Threads, its empty reading, and the compact figure |
 | [`src/client/useProjectTokenUsage.ts`](src/client/useProjectTokenUsage.ts) | That fold read live from the Session list's projection blocks |
-| [`src/client/mount.ts`](src/client/mount.ts) | Mounts the `threads` and `projectMemory` Remote namespaces, then registers every contribution |
+| [`src/client/mount.ts`](src/client/mount.ts) | Mounts the `threads` and `projectMemory` Remote namespaces, then registers every contribution, including the Continue-as-Project Session command |
 | [`src/client/roster.ts`](src/client/roster.ts) | Catalog and `threads` rows merged, then liveness attached |
 | [`src/client/actions.ts`](src/client/actions.ts) | The action outcome type shared between the Remote calls and the rows |
 | [`src/client/project.ts`](src/client/project.ts) | Which session is a Project, which preset a new one composes, and which Workspace it is created in |
 | [`src/client/project/NewProjectFooterAction.tsx`](src/client/project/NewProjectFooterAction.tsx) | The `sidebar.footer.action` button that starts a Project |
+| [`src/client/project/continue-as-project.ts`](src/client/project/continue-as-project.ts) | Whether the Session command applies, and the refusal each failure reports |
 | [`src/client/config.ts`](src/client/config.ts) | `projectAgentPresets`, the one deployment-configured fact |
 | [`src/client/thread-chat/index.tsx`](src/client/thread-chat/index.tsx) | The Thread chat address, resource provider, Sidebar tab, and embedded Conversation |
 | [`src/client/locales.ts`](src/client/locales.ts) | The `threads` dictionaries (zh is the key-set source of truth) |
@@ -237,6 +257,8 @@ Nothing here enters a model request, so provider cache reuse is unaffected.
 - **One Session per Thread.** `threadSessionId()` assumes a Thread is a Session. A provider that keeps a Thread outside the Session catalog would need its own resolution step.
 - **No ordering beyond creation order.** Rows follow the projection's durable creation order; there is no recency or activity sort.
 - **One Project preset per deployment.** `projectAgentPresets` recognizes several presets but a New Project action always composes the first.
+- **A Project is never a plain rename away.** `Continue as Project` forks: the source conversation stays as it was and the Project is its branch. Switching a started Session's composition in place is a Host refusal, and this package does not attempt to bypass it.
+- **The fork carries completed turns only.** The command is disabled while a turn runs; the exchange in flight when it was pressed is not part of the child.
 - **New Project needs an existing Session to pick a Workspace.** With no Workspaces at all the button reports that instead of asking for a directory; creating a Workspace is the Workspace browser's job.
 - **Library is read-only.** It has no add, edit, or delete; the Memory view is the only mutable surface here, and the Host stamps its entries with the `user` author.
 - **The token ledger counts only published readings.** It is a sum of projection values, so a Thread whose block has not reached the client yet is missing from the figure until it does. Nothing here reads a Thread's log on demand to fill that gap.

@@ -2329,6 +2329,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Choose, for one Session, whether an exhausted subscription source may be replaced by an OpenRouter candidate.\n\nThe choice is an event in that Session\'s own log, so it survives a Host restart and a cold resume, and a Session that never chose keeps following the deployment default.',
         parameters: [{ name: 'session', description: 'the Session the choice belongs to.' }, { name: 'enabled', description: 'true when an exhausted subscription may fall through to OpenRouter.' }],
       },
+      {
+        signature: 'inheritedOpenRouterFallback(session: Session): boolean | undefined',
+        description: 'The nearest fallback choice in one Session\'s lineage: the Session\'s own, else the nearest live ancestor\'s, else none.\n\nThis is the value the route acts under — the same resolution setOpenRouterFallback\'s events feed — so a caller that reports or previews the switch reads one truth rather than re-deriving it.',
+        parameters: [{ name: 'session', description: 'the Session whose lineage to read.' }],
+        returns: 'the recorded choice, or undefined when neither the Session nor any live ancestor chose.',
+      },
     ],
   },
   {
@@ -3085,7 +3091,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote(\'fork\') async fork(request: SessionForkRequest): Promise<SessionForkValue>',
         description: 'Fork one cold-readable exact event prefix into a new Session. An omitted boundary selects the latest completed-turn prefix; an open cut receives synthetic fork closers.',
-        parameters: [{ name: 'request', description: 'source Session, optional exact inclusive event boundary, and migration preflight choice.' }],
+        parameters: [{ name: 'request', description: 'source Session, optional exact inclusive event boundary, optional migration preflight choice, and an optional Agent preset the child composes instead of the source\'s.' }],
         returns: 'the new Session identity.',
       },
       {
@@ -9264,7 +9270,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionForkRequest',
-    declaration: 'export interface SessionForkRequest {\n    readonly sessionId: SessionId;\n    readonly atSeq?: number;\n    readonly allowMigration?: boolean;\n}',
+    declaration: 'export interface SessionForkRequest {\n    readonly sessionId: SessionId;\n    readonly atSeq?: number;\n    readonly allowMigration?: boolean;\n    readonly agentPreset?: string;\n}',
   },
   {
     name: 'SessionForkSource',

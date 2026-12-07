@@ -39,8 +39,11 @@
   en: 426a8fd8ee63726d
   zh: 2ce1e4bc68c4717f
 /deepseek-ai-dsh-experimental-client-ui-threads/use-this-package/starting-a-project:
-  en: ed38c98352bf92c6
-  zh: 56c9a64bc4e60e7b
+  en: 81a47ee1cd11661c
+  zh: 8d724c0b478882d4
+/deepseek-ai-dsh-experimental-client-ui-threads/use-this-package/continuing-an-existing-conversation-as-a-project:
+  en: 3064cd9382e6aa33
+  zh: b2bcb26e3a79f54c
 /deepseek-ai-dsh-experimental-client-ui-threads/use-this-package/thread-header:
   en: 1d4d6ad15f5c80c3
   zh: 6fbc775516ceee62
@@ -60,8 +63,8 @@
   en: 6bff1b59c4f72ac2
   zh: bf2c99fbd7b20452
 /deepseek-ai-dsh-experimental-client-ui-threads/understand-the-implementation/source-map:
-  en: 58ed6e12ddbc0f60
-  zh: 963f9727378ed5c9
+  en: 5af6832e72660add
+  zh: c843a9d9536f8baa
 /deepseek-ai-dsh-experimental-client-ui-threads/understand-the-implementation/the-dropdown-interaction-is-the-catalog-s:
   en: e13ce1dcee3de435
   zh: 59a76585e057e5d9
@@ -90,8 +93,8 @@
   en: e7ba08477bf22c4e
   zh: 62caf67747c125dc
 /deepseek-ai-dsh-experimental-client-ui-threads/known-limitations-and-deferred-work:
-  en: 905eeaab5b8651a8
-  zh: 7b6d655182cd1b62
+  en: ecc7dd97d385f93a
+  zh: 37d2fb231363ebc7
 /deepseek-ai-dsh-experimental-client-ui-threads/known-limitations-and-deferred-work/dev-note:
   en: 3cfc5388e49f5a59
   zh: 894751dea0d7477f

@@ -27,6 +27,8 @@ import {
   tokensInjected,
 } from './support.client.ts'
 import { inject, mountThreads } from '../src/client/mount.ts'
+import type { MenuContribution } from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import { IconProjectAddOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 
 const sid = (id: string) => id as SessionId
 const tid = (id: string) => toThreadId(id)
@@ -57,6 +59,10 @@ function sessionsWith(sessions: SessionSummary[]) {
       actionCalls.push({ method: 'create', args: [opts] })
       return Promise.resolve(sid('new-project'))
     },
+    forkSession: (source: SessionId, options?: { agentPreset?: string }): Promise<SessionId> => {
+      actionCalls.push({ method: 'forkSession', args: [source, options] })
+      return Promise.resolve(sid('project-child'))
+    },
     refreshProjections: (parentSessionId: SessionId) => {
       actionCalls.push({ method: 'refreshProjections', args: [parentSessionId] })
       return Promise.resolve()
@@ -74,6 +80,8 @@ async function provideSlotFaces(ctx: Context): Promise<void> {
       // Stand-ins for the seats ui-layout and ui-workspace declare in the app.
       'shell.overlay': { kind: 'list', scope: 'root' },
       'sidebar.workspaces.thread.row.action': { kind: 'list', scope: 'root' },
+      'sidebar.workspaces.session.menu.item': { kind: 'list', scope: 'root' },
+      'contextMenu.icon': { kind: 'keyed', scope: 'root' },
     },
   } as never, () => null)
 }
@@ -106,6 +114,8 @@ interface BenchRemotes {
   interrupt?: () => Promise<RemoteResultOf>
   memory?: () => Promise<RemoteResultOf>
   library?: () => Promise<RemoteResultOf>
+  /** Refuse `session/fork` for every Session, as a read-only share does. */
+  denied?: boolean
 }
 
 /** Boot the plugin over fake sessions, scripted Remotes, and slot faces. */
@@ -121,6 +131,8 @@ async function fullBench(
     openSession: (target: SessionId) => {
       face.actionCalls.push({ method: 'openSession', args: [target] })
     },
+    forkSession: (source: SessionId, _onCreated: undefined, options?: { agentPreset?: string }) =>
+      face.forkSession(source, options),
   } as never)
   ctx.provide('sidebarRight', {
     openResource: (address: string, options: unknown) => {
@@ -128,6 +140,19 @@ async function fullBench(
     },
   } as never)
   const tabDefinitions: SidebarRightTabDefinition[] = []
+  const menuContributions: MenuContribution<'session'>[] = []
+  const notices: { text: string; success: boolean | undefined }[] = []
+  ctx.provide('contextMenus', fake<Record<string, unknown>>({
+    register: (contribution: MenuContribution<'session'>) => {
+      menuContributions.push(contribution)
+      return () => {}
+    },
+    notify: (text: string, success?: boolean) => { notices.push({ text, success }) },
+  }) as never)
+  // Access answers default to "allowed"; a spec narrows them through `denied`.
+  ctx.provide('remoteAccess', fake<Record<string, unknown>>({
+    source: () => ({ getSnapshot: () => !remotes.denied }),
+  }) as never)
   ctx.provide('resources', fake<IResources>({ register: () => () => {} }) as never)
   ctx.provide('sidebarRightTabs', fake<{ register: (definition: SidebarRightTabDefinition) => () => void }>({
     register: (definition) => {
@@ -202,7 +227,7 @@ async function fullBench(
       projectAgentPresets === undefined ? Config({}) : Config({ projectAgentPresets }),
     ),
   }).await()
-  return { face, ctx, mounts, tabDefinitions }
+  return { face, ctx, mounts, tabDefinitions, menuContributions, notices }
 }
 
 const PROJECT: SessionSummary[] = [summary({ id: sid('project'), displayTitle: 'Project' })]
@@ -217,7 +242,7 @@ function actionsOf(ctx: Context): ThreadsRosterInjected {
 describe('apply', () => {
   it('declares the services it binds', () => {
     expect(inject).toEqual([
-      'sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight',
+      'sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight', 'contextMenus', 'remoteAccess',
       'remote', 'remote.agentPresets', 'remote.subagents',
     ])
   })
@@ -654,5 +679,139 @@ describe('New Project footer action', () => {
     })
     await expect(startProjectOf(ctx)('ws/1' as WorkspaceId)).resolves.toEqual(expected)
     expect(face.actionCalls.map(call => call.method)).toEqual(['create', 'select'])
+  })
+})
+
+describe('Continue as Project session command', () => {
+  /** The command's contribution, as the menu registry holds it. */
+  function command(ctx: Context, contributions: readonly MenuContribution<'session'>[]) {
+    void ctx
+    return contributions.find(candidate => candidate.id === 'session.continueAsProject')!
+  }
+  /** Resolve the command's rows for one Session. */
+  async function rows(
+    ctx: Context,
+    contributions: readonly MenuContribution<'session'>[],
+    sessionId: SessionId,
+  ): Promise<readonly { id: string; label: string; disabled?: boolean; run?: () => Promise<void> }[]> {
+    const contribution = command(ctx, contributions)
+    return await contribution.resolve(
+      { sessionId, displayTitle: 'Chat' },
+      new AbortController().signal,
+    ) as never
+  }
+
+  /** One started Session the command applies to. */
+  const STARTED: SessionSummary[] = [summary({
+    id: sid('chat'), displayTitle: 'Chat', blank: false,
+    projectionValues: { agentPreset: 'standard' },
+  })]
+
+  it('registers under the session target, beside the built-in fork', async () => {
+    const { ctx, menuContributions } = await fullBench(STARTED, ['project'])
+    const contribution = command(ctx, menuContributions)
+    expect(contribution.target).toBe('session')
+    // After the built-in fork (300) and before Copy session ID (450).
+    expect(contribution.order).toBe(310)
+  })
+
+  it('contributes its glyph to the shared icon seat', async () => {
+    const { ctx } = await fullBench(STARTED, ['project'])
+    const entry = ctx.slots.entries('contextMenu.icon').find(candidate => candidate.options.key === 'threads.project')
+    expect(entry?.component).toBe(IconProjectAddOutlineRegular)
+  })
+
+  it('re-resolves when the Session list, the locale, or the access answer changes', async () => {
+    const { ctx, face, menuContributions } = await fullBench(STARTED, ['project'])
+    const sources = command(ctx, menuContributions).observe?.({ sessionId: sid('chat'), displayTitle: 'Chat' })
+    expect(sources).toHaveLength(3)
+    expect(sources?.[0]).toBe(face.list)
+    expect(sources?.[1]).toBe(ctx.locale)
+  })
+
+  it('stays absent for a Session the list does not hold yet', async () => {
+    const { ctx, menuContributions } = await fullBench(STARTED, ['project'])
+    await expect(rows(ctx, menuContributions, sid('gone'))).resolves.toEqual([])
+  })
+
+  it('offers the command with the configured Project preset', async () => {
+    const { ctx, menuContributions } = await fullBench(STARTED, ['team', 'project'])
+    const actions = await rows(ctx, menuContributions, sid('chat'))
+    expect(actions).toHaveLength(1)
+    expect(actions[0]).toMatchObject({ id: 'continueAsProject', label: 'Continue as Project' })
+    expect(actions[0]?.disabled).toBeUndefined()
+  })
+
+  it('is disabled while a turn runs, because a fork carries completed turns only', async () => {
+    const running = [summary({
+      id: sid('chat'), displayTitle: 'Chat', blank: false, running: true,
+      projectionValues: { agentPreset: 'standard' },
+    })]
+    const { ctx, menuContributions } = await fullBench(running, ['project'])
+    const actions = await rows(ctx, menuContributions, sid('chat'))
+    expect(actions[0]).toMatchObject({ id: 'continueAsProject', disabled: true })
+  })
+
+  it.each([
+    ['no configured Project preset', [], STARTED, false],
+    ['a composition the list has not read', ['project'], [summary({ id: sid('chat'), displayTitle: 'Chat', blank: false })], false],
+    ['a Session that already is a Project', ['project'], [summary({
+      id: sid('chat'), displayTitle: 'Chat', blank: false,
+      projectionValues: { agentPreset: 'project' },
+    })], false],
+    ['a Session that has not started', ['project'], [summary({
+      id: sid('chat'), displayTitle: 'Chat', blank: true,
+      projectionValues: { agentPreset: 'standard' },
+    })], false],
+    ['an access policy that forbids forking', ['project'], STARTED, true],
+  ] as const)('stays absent for %s', async (_case, presets, sessions, denied) => {
+    const { ctx, menuContributions } = await fullBench(
+      sessions as SessionSummary[], [...presets], denied ? { denied: true } : {},
+    )
+    await expect(rows(ctx, menuContributions, sid('chat'))).resolves.toEqual([])
+  })
+
+  it('forks the Session under the Project preset and opens the child', async () => {
+    const { ctx, face, menuContributions } = await fullBench(STARTED, ['project'])
+    const [action] = await rows(ctx, menuContributions, sid('chat'))
+    await action?.run?.()
+    expect(face.actionCalls).toEqual([
+      { method: 'forkSession', args: [sid('chat'), { agentPreset: 'project' }] },
+      { method: 'openSession', args: [sid('project-child')] },
+    ])
+  })
+
+  it('reports a fork that failed without a SessionForkError shape', async () => {
+    const face = sessionsWith(STARTED)
+    face.forkSession = () => {
+      face.actionCalls.push({ method: 'forkSession', args: [sid('chat'), undefined] })
+      return Promise.reject(new Error('storage offline'))
+    }
+    const { ctx, menuContributions, notices } = await fullBench(STARTED, ['project'], {}, face)
+    const [action] = await rows(ctx, menuContributions, sid('chat'))
+    await action?.run?.()
+    expect(notices).toEqual([{ text: 'Unable to continue as a Project: storage offline', success: false }])
+  })
+
+  it.each([
+    ['agent-preset/not-found', 'Project preset "project" was not found'],
+    ['agent-preset/invalid', 'Project preset "project" was not found'],
+    ['session/migration-required', 'The source conversation needs a format migration first: open it once, then continue'],
+    ['gateway/internal', 'Unable to continue as a Project: pipe closed'],
+  ] as const)('reports %s in the frame-wide notice and opens nothing', async (code, text) => {
+    const face = sessionsWith(STARTED)
+    const rejection: Error & { rpcError: { code: string } } = Object.assign(new Error('pipe closed'), {
+      name: 'SessionForkError',
+      rpcError: { code },
+    })
+    face.forkSession = () => {
+      face.actionCalls.push({ method: 'forkSession', args: [sid('chat'), undefined] })
+      return Promise.reject(rejection)
+    }
+    const { ctx, menuContributions, notices } = await fullBench(STARTED, ['project'], {}, face)
+    const [action] = await rows(ctx, menuContributions, sid('chat'))
+    await action?.run?.()
+    expect(notices).toEqual([{ text, success: false }])
+    expect(face.actionCalls.map(call => call.method)).toEqual(['forkSession'])
   })
 })

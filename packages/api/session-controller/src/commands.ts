@@ -224,7 +224,9 @@ export class SessionCommandController {
    * Create a new ordinary Session from an exact event prefix. An explicit
    * `atSeq` is the inclusive cut; an omitted value selects the latest
    * completed-turn prefix. An open cut receives synthetic fork closers.
-   * @param request - source Session and optional exact event boundary.
+   * @param request - source Session, optional exact event boundary, optional
+   *   migration preflight choice, and an optional Agent preset the child
+   *   composes instead of the source's.
    * @returns the new Session identity.
    */
   async fork(request: SessionForkRequest): Promise<SessionForkValue> {
@@ -273,7 +275,14 @@ export class SessionCommandController {
       )
     }
     const childId = brandString<SessionId>(`session-${randomUUID()}`)
-    const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
+    // A named preset composes the child directly at creation, where the blank
+    // lock cannot refuse a started inherited history; the prefix then replays
+    // under the new composition, whose tool changes the request loop records
+    // as its own header series.
+    const requestedPreset = request.agentPreset
+    const composition = await this.agents.composeAgent(
+      requestedPreset ?? this.agents.presetForObservation(source),
+    )
     try {
       const { provider, model } = this.ctx.agentDefaultModel.currentSelection()
       await this.ctx.agents.create({
@@ -288,7 +297,18 @@ export class SessionCommandController {
             : { agentPreset: composition.agentPreset }),
         },
         agentOptions: { provider, model },
-        setup: composition.setup,
+        setup: async (agentCtx, agent) => {
+          await composition.setup(agentCtx, agent)
+          // The inherited prefix ends with the source's own selection event, and
+          // the `agentPreset` projection folds the whole log over the header, so
+          // a child composing another preset records its own selection. Without
+          // it the projection reads the inherited source preset, and both the
+          // client's Project identity and every later cold resume compose the
+          // wrong one.
+          if (requestedPreset !== undefined) {
+            agent.session.append('agent-preset/selected', { agentPreset: requestedPreset })
+          }
+        },
       })
     } catch (error) {
       throw new RemoteError(

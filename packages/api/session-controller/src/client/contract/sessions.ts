@@ -127,7 +127,8 @@ export interface ISessions {
    * @param opts - source session id, the optional exact inclusive boundary
    *   seq (a real event seq the caller already knows; a cut inside an open
    *   turn is balanced Host-side with synthetic closers, and omission selects
-   *   the latest completed-turn prefix), and whether to increment an
+   *   the latest completed-turn prefix), the optional Agent preset the child
+   *   composes instead of the source's, and whether to increment an
    *   inherited durable title, skipping numbers Host-listed titles already use,
    *   before resolving. `onCreated` observes the catalogued child before that optional rename.
    * @returns the child session id.
@@ -140,6 +141,8 @@ export interface ISessions {
     onCreated?: (childId: SessionId) => void
     /** False refuses source migration; omission preserves the Host default. */
     allowMigration?: boolean
+    /** Agent preset the child composes instead of the source's; omission inherits it. */
+    agentPreset?: string
   }): Promise<SessionId>
   /**
    * Borrow an already-retained Agent-scoped Context without extending its lifetime.

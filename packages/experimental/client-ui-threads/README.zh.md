@@ -120,6 +120,25 @@ kind: "package-reference"
 
 创建分三步、且顺序固定：`ctx.sessions.create({ workspaceId })`，然后在会话仍为空时 `ctx.remote.agentPresets.select(sessionId, preset)`，最后才是打开。创建本身不带预设——客户端无法指定——而组合方式的选择与智能体预设选择器暂存选择的方式相同，都发生在第一个轮次之前。只有选择成功之后才会打开会话，因此项目的第一个轮次绝不会跑在默认组合之下。失败会以警告提示条上报并说明原因：没有配置预设、没有可创建的工作区、创建被拒绝、部署没有该预设，或者会话已开始因而被锁定。创建成功但预设被拒的会话会刻意留给用户，而不是被静默删除。
 
+<a id="continuing-as-a-project"></a>
+### 把已有对话继续为项目
+
+已经开始的会话无法再切换组合——首轮之后宿主会拒绝选择预设——但它的对话可以通过分叉变成一个项目。边栏会话「…」菜单里的「转为项目」会以配置的项目预设分叉该会话，并打开子会话：协调者带着用户先前的对话作为继承的事件前缀开始，而源会话保持原样，作为分叉出来的那一条分支。
+
+这一条以 `session` 目标下的结构化菜单贡献注册，序号 `310`，而不是遗留的组件行：共享菜单负责行几何、键盘遍历与排序，因此它紧邻内置的分叉命令，且不需要自带样式。它的图标进入共享的按键图标席位。
+
+每一道门槛都是命令无法绕过的事实，并且以隐藏该行的方式表达，而不是给出拒绝：
+
+| 门槛 | 该行为何不出现 |
+|---|---|
+| 没有配置项目预设 | 没有可分叉进去的组合 |
+| 访问策略拒绝 `session/fork` | 只读分享不得改变组合 |
+| 尚未读到 `agentPreset` | 无法把这个会话与项目区分开，而正是这种情形会让项目对自己出现该命令 |
+| 会话本身已经是项目 | 它的菜单属于项目自己 |
+| 会话尚未开始 | 空会话直接选择预设，而分叉需要一个已完成的轮次作为切点 |
+
+有轮次正在运行时，该行呈现为禁用而不是隐藏，因为分叉只承载已完成的轮次：正在进行的这一轮不属于子会话。失败写入整个框架级的通知，而不是菜单——分叉落地时菜单已经消失：预设缺失或损坏、源会话需要宿主先完成迁移，以及其他任何拒绝，各自报告自己的原因。
+
 <a id="thread-header"></a>
 ### 线程头部
 
@@ -182,11 +201,12 @@ kind: "package-reference"
 | [`src/client/useThreadRoster.ts`](src/client/useThreadRoster.ts) | 一个项目合并后的线程行与加载状态，供两处界面使用 |
 | [`src/client/token-usage.ts`](src/client/token-usage.ts) | 项目及其线程上的 `tokenUsage` 求和、空读数，以及紧凑数字 |
 | [`src/client/useProjectTokenUsage.ts`](src/client/useProjectTokenUsage.ts) | 从会话列表的投影块实时读取上述求和 |
-| [`src/client/mount.ts`](src/client/mount.ts) | 挂载 `threads` 与 `projectMemory` Remote 命名空间，然后注册全部贡献 |
+| [`src/client/mount.ts`](src/client/mount.ts) | 挂载 `threads` 与 `projectMemory` Remote 命名空间，然后注册全部贡献，包括「转为项目」会话命令 |
 | [`src/client/roster.ts`](src/client/roster.ts) | 目录行与 `threads` 行合并后再附加活跃度 |
 | [`src/client/actions.ts`](src/client/actions.ts) | Remote 调用与行之间共享的操作结果类型 |
 | [`src/client/project.ts`](src/client/project.ts) | 哪个会话是项目、新建项目时组合哪个预设，以及在哪个工作区创建 |
 | [`src/client/project/NewProjectFooterAction.tsx`](src/client/project/NewProjectFooterAction.tsx) | `sidebar.footer.action` 上开启项目的按钮 |
+| [`src/client/project/continue-as-project.ts`](src/client/project/continue-as-project.ts) | 该会话命令是否适用，以及每种失败报告的原因 |
 | [`src/client/config.ts`](src/client/config.ts) | `projectAgentPresets`，唯一由部署配置的事实 |
 | [`src/client/thread-chat/index.tsx`](src/client/thread-chat/index.tsx) | 线程聊天地址、资源提供者、边栏页签与内嵌对话 |
 | [`src/client/locales.ts`](src/client/locales.ts) | `threads` 字典（zh 是键集的唯一事实来源） |
@@ -237,6 +257,8 @@ kind: "package-reference"
 - **一个线程对应一个会话。** `threadSessionId()` 假定线程即会话。若某个提供者在会话目录之外保存线程，则需要额外的解析步骤。
 - **除创建顺序外无其他排序。** 行沿用投影的持久创建顺序，没有按最近活跃度或活动量排序。
 - **一个部署只有一个项目预设。** `projectAgentPresets` 可以识别多个预设，但「新建项目」操作始终组合第一个。
+- **项目永远不是改个名就能得到的。** 「转为项目」执行的是分叉：源对话保持原样，项目是它的分支。原地切换已开始会话的组合会被宿主拒绝，本包不会试图绕过它。
+- **分叉只承载已完成的轮次。** 有轮次运行时该命令被禁用；按下时正在进行的那一轮不属于子会话。
 - **新建项目需要已有会话来选定工作区。** 完全没有工作区时，该按钮会如实上报，而不是弹出目录选择；创建工作是工作区浏览器的职责。
 - **资料库只读。** 它没有添加、编辑或删除；记忆视图是这里唯一可修改的界面，宿主会把它的条目作者标记为 `user`。
 - **token 账本只统计已下发的读数。** 它是若干投影值之和，因此某个线程的投影块尚未到达客户端时，在到达之前它都不在数字里。这里不会按需读取线程日志来补齐这个缺口。

@@ -276,6 +276,85 @@ describe('Session fork failures', () => {
     await ctx.fiber.dispose()
   })
 
+
+  it('composes the child from a named preset instead of the source one, and records it in the child metadata', async () => {
+    const ctx = await baseContext()
+    ctx.provide('workspaceRegistry', { list: () => [] } as never)
+    const source = completedSession(ctx, 'standard-source', '/workspace')
+    const composeAgent = vi.fn(() => Promise.resolve({ agentPreset: 'project', setup: () => {} }))
+    const create = vi.spyOn(ctx.agents, 'create').mockImplementation(
+      (options: CreateAgentOptions) => Promise.resolve(resolvedHandle(ctx, options.sessionId)),
+    )
+    const controller = new SessionCommandController(ctx, controllerAgents(ctx, { composeAgent }), '/default')
+
+    await controller.fork({ sessionId: source.id, agentPreset: 'project' })
+    expect(composeAgent).toHaveBeenCalledWith('project')
+    const options = create.mock.calls[0]?.[0]
+    if (options === undefined) throw new Error('Agent creation was not attempted')
+    expect(options.meta?.agentPreset).toBe('project')
+    await ctx.fiber.dispose()
+  })
+
+  it('records the requested preset in the child log so the projection outlives the inherited prefix', async () => {
+    const ctx = await baseContext()
+    ctx.provide('workspaceRegistry', { list: () => [] } as never)
+    const source = completedSession(ctx, 'standard-source', '/workspace')
+    let setup: CreateAgentOptions['setup']
+    vi.spyOn(ctx.agents, 'create').mockImplementation((options: CreateAgentOptions) => {
+      setup = options.setup
+      return Promise.resolve(resolvedHandle(ctx, options.sessionId))
+    })
+    const controller = new SessionCommandController(ctx, controllerAgents(ctx), '/default')
+
+    await controller.fork({ sessionId: source.id, agentPreset: 'project' })
+    if (setup === undefined) throw new Error('Agent setup was not supplied')
+    // The Host publishes the child Session the setup receives; a fork seed's
+    // inherited prefix already carries the source's own selection event, so the
+    // appended one is the only thing that makes the projection read `project`.
+    const child = ctx.sessions.create(SessionId('fork-child'), { meta: { agentPreset: 'project' } })
+    await setup(ctx, { id: child.id, session: child, status: 'idle', ctx } as Agent)
+
+    const selections = child.snapshotEvents()
+      .filter(event => event.type === 'agent-preset/selected')
+      .map(event => event.data.agentPreset)
+    expect(selections).toEqual(['project'])
+    await ctx.fiber.dispose()
+  })
+
+  it('records no selection for a fork that inherits the source preset', async () => {
+    const ctx = await baseContext()
+    ctx.provide('workspaceRegistry', { list: () => [] } as never)
+    const source = completedSession(ctx, 'inherit-source', '/workspace')
+    let setup: CreateAgentOptions['setup']
+    vi.spyOn(ctx.agents, 'create').mockImplementation((options: CreateAgentOptions) => {
+      setup = options.setup
+      return Promise.resolve(resolvedHandle(ctx, options.sessionId))
+    })
+    const controller = new SessionCommandController(ctx, controllerAgents(ctx), '/default')
+
+    await controller.fork({ sessionId: source.id })
+    if (setup === undefined) throw new Error('Agent setup was not supplied')
+    const child = ctx.sessions.create(SessionId('inherit-child'))
+    await setup(ctx, { id: child.id, session: child, status: 'idle', ctx } as Agent)
+
+    expect(child.snapshotEvents().some(event => event.type === 'agent-preset/selected')).toBe(false)
+    await ctx.fiber.dispose()
+  })
+
+  it('refuses a fork naming a preset the roster does not resolve', async () => {
+    const ctx = await baseContext()
+    ctx.provide('workspaceRegistry', { list: () => [] } as never)
+    const source = completedSession(ctx, 'broken-source', '/workspace')
+    const composeAgent = vi.fn(() => Promise.reject(new RemoteError(
+      'agent-preset/not-found', 'Unknown agent preset: project', { agentPreset: 'project', available: [] },
+    )))
+    const controller = new SessionCommandController(ctx, controllerAgents(ctx, { composeAgent }), '/default')
+
+    await expectFailure(controller.fork({ sessionId: source.id, agentPreset: 'project' }), 'agent-preset/not-found')
+    expect(composeAgent).toHaveBeenCalledWith('project')
+    await ctx.fiber.dispose()
+  })
+
   it('carries the composed Agent preset into the child metadata', async () => {
     const ctx = await baseContext()
     ctx.provide('workspaceRegistry', { list: () => [] } as never)
