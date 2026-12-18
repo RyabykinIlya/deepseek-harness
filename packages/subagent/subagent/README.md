@@ -48,6 +48,10 @@ The tool returns the child's name immediately. The parent receives a completion 
 
 The limits section on the **Plugins → Subagent** page edits the Host’s `subagent` settings section. User values override this plugin's composition; reset removes the user override. `maxDepth` defaults to `1` and supplies the delegation tools' depth when their own configuration omits it. An explicit tool depth, including `provider-managed`, takes precedence. Depth `0` disables delegation through tools inheriting this setting; depth `1` permits direct children only. Changes apply on the next delegation attempt. Direct service callers continue to supply their own optional request depth.
 
+### Automatic continuation
+
+When a local child's turn ends at the provider output token limit (`max-tokens`), its managed Activation starts a new turn in the same child Session with a runtime-owned continuation prompt instead of settling. `maxAutoContinuations` sets how many automatic continuations an Activation may start: it defaults to `5`, accepts `0` or a positive safe integer, and `0` disables the behavior. Each continuation prompt is logged as a `subagent-continuation` user message. After the budget is exhausted the Activation settles with `max-tokens`; for a continuable child, the parent notice directs the parent to send the child a message to resume instead of starting a new one.
+
 ### Activation capacity
 
 Set `maxActiveSubagents` on the host plugin to limit live and materializing children in each subagent tree. It defaults to `8` and accepts positive safe integers. A top-level parent starts a pool shared by its local and external descendants; the root parent consumes no slot. Creation and cold resume reserve before yielding, and disposal returns the slot only after cleanup. Instances with pending inbox work and stopping activations remain counted. Sending to a resident child reuses its slot. Delegation depth is a separate policy.

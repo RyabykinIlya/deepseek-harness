@@ -61,6 +61,15 @@ describe('Turn trigger notices', () => {
     expect(view.container.querySelector('time')?.dateTime).toBe('2023-11-14T22:13:20.000Z')
   })
 
+  it('presents a runtime subagent continuation as a continuation receipt', () => {
+    const node = trigger({ kind: 'subagent-continuation', form: 'notice', summary: 'continued' })
+    expect(turnTriggerDetails(node.data)).toEqual({
+      title: 'message.continuation.requested', icon: 'continue',
+    })
+    const view = render(<TurnTriggerNodeView node={node} t={makeTranslate(en)} />)
+    expect(view.getByRole('button').textContent).toContain('Requested to continue generation')
+  })
+
   it.each([
     [en, 'Task message received'],
     [zh, '收到任务消息'],

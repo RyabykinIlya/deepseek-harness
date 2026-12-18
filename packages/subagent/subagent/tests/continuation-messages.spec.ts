@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { createSettlementMessage, withContinuableReturnGuidance } from '../src/continuation-messages.ts'
+import {
+  createAutoContinuationMessage, createSettlementMessage, withContinuableReturnGuidance,
+} from '../src/continuation-messages.ts'
 
 const childId = SessionId('settled-child')
 const childName = 'reviewer/checker'
@@ -140,5 +142,35 @@ describe('continuable return guidance', () => {
           + 'not end your turn.',
       },
     ])
+  })
+})
+
+it('builds a runtime-attributed automatic continuation prompt', () => {
+  const message = createAutoContinuationMessage(2, 3)
+  expect(message.source).toEqual({
+    kind: 'subagent-continuation',
+    form: 'notice',
+    summary: 'Automatic continuation 2/3 after the child hit its output token limit',
+    attempt: 2,
+    maxAttempts: 3,
+  })
+  expect(message.content).toEqual([{
+    type: 'text',
+    text: 'Your previous response was cut off by the output token limit. Continue from where you stopped, '
+      + 'do not repeat work that is already complete, and keep going with the next unfinished step.',
+  }])
+})
+
+it('tells a continuable parent how to resume a child that hit the token limit', () => {
+  const message = createSettlementMessage(childId, childName, { stopReason: 'max-tokens', output: [] }, true)
+  expect(message.content[0]).toEqual({
+    type: 'text',
+    text: `Background subagent ${childName} ran out of room before it finished. Send it a message to continue `
+      + 'from where it stopped instead of starting a new one.',
+  })
+  const oneShot = createSettlementMessage(childId, childName, { stopReason: 'max-tokens', output: [] }, false)
+  expect(oneShot.content[0]).toEqual({
+    type: 'text',
+    text: `Background subagent ${childName} ran out of room before it finished.`,
   })
 })

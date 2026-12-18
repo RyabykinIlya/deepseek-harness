@@ -20,7 +20,7 @@
   - text: Subagent reached the token limit
   - time: {{clock}}
 - paragraph: This notification triggered this response.
-- text: Background subagent agent-1 ran out of room before it finished.Its closing message:## Research result The original child reply stays available.
+- text: Background subagent agent-1 ran out of room before it finished. Send it a message to continue from where it stopped instead of starting a new one.Its closing message:## Research result The original child reply stays available.
 
 - button "Subagent declined the task {{clock}}" [expanded]:
   - text: Subagent declined the task

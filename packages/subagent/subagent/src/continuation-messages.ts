@@ -38,10 +38,28 @@ export interface SubagentSettledMessageSource {
   readonly senderSessionId: SessionId
 }
 
+/**
+ * Durable attribution for a runtime-issued continuation prompt after a child
+ * hit its output token limit. Kept separate from `user` so a transcript never
+ * attributes the runtime's instruction to a person.
+ */
+export interface SubagentContinuationSource {
+  readonly kind: 'subagent-continuation'
+  /** A runtime account shown without expanding the row (`notice` context form). */
+  readonly form: 'notice'
+  /** One-line account of the automatic continuation attempt. */
+  readonly summary: string
+  /** One-based attempt number within the activation's continuation budget. */
+  readonly attempt: number
+  /** Maximum automatic continuations configured for this attempt. */
+  readonly maxAttempts: number
+}
+
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'agent-message': AgentMessageSource
     'subagent-settled': SubagentSettledMessageSource
+    'subagent-continuation': SubagentContinuationSource
   }
 }
 
@@ -141,7 +159,9 @@ function settlementSummary(childName: string, stopReason: SubagentResult['stopRe
     case 'aborted':
       return `${subject} was stopped before it finished.`
     case 'max-tokens':
-      return `${subject} ran out of room before it finished.`
+      return continuable
+        ? `${subject} ran out of room before it finished. Send it a message to continue from where it stopped instead of starting a new one.`
+        : `${subject} ran out of room before it finished.`
     // A pre-step rejection — a hook deny, a policy plugin — discarded input
     // the child had claimed, so the parent must not treat the task as done.
     case 'refusal':
@@ -199,6 +219,34 @@ export function createSettlementMessage(
       summary: boundContextSummary(summary),
       stopReason: terminal.stopReason,
       senderSessionId: childId,
+    },
+  })
+}
+
+/**
+ * Build the runtime-issued prompt that resumes a local child cut off at its
+ * output token limit. The child already holds its partial work; the prompt
+ * asks it to pick up from there without repeating completed steps.
+ * @param attempt - one-based automatic continuation attempt.
+ * @param maxAttempts - configured automatic continuation budget.
+ * @returns the durable user message that opens the continuation turn.
+ */
+export function createAutoContinuationMessage(
+  attempt: number,
+  maxAttempts: number,
+): ReturnType<typeof createUserMessage> {
+  return createUserMessage({
+    content: [{
+      type: 'text' as const,
+      text: 'Your previous response was cut off by the output token limit. Continue from where you stopped, '
+        + 'do not repeat work that is already complete, and keep going with the next unfinished step.',
+    }],
+    source: {
+      kind: 'subagent-continuation',
+      form: 'notice',
+      summary: `Automatic continuation ${attempt}/${maxAttempts} after the child hit its output token limit`,
+      attempt,
+      maxAttempts,
     },
   })
 }

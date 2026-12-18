@@ -25,7 +25,8 @@ import {
 } from './child-agent.ts'
 import type { ChildComposition, DelegatedPolicyOverrides } from './child-agent.ts'
 import {
-  createAgentMessage, createSettlementMessage, withContinuableReturnGuidance, withResultDeliveryGuidance,
+  createAgentMessage, createAutoContinuationMessage, createSettlementMessage,
+  withContinuableReturnGuidance, withResultDeliveryGuidance,
 } from './continuation-messages.ts'
 import { installSubagentArchiveAdmission } from './archive-admission.ts'
 import { foldSubagentDescriptor, snapshotSubagentDescriptor } from './descriptor.ts'
@@ -46,7 +47,10 @@ import type {
 import { attachStructuredRuntime } from './structured.ts'
 import type { StructuredAttachment } from './structured.ts'
 import type { SubagentDelivery } from './control-types.ts'
-import { ActivationPool, ChildLock, activationAgent, captureLocalResult, observeLocalFailure, requireLocalActivation } from './activation.ts'
+import {
+  ActivationPool, ChildLock, activationAgent, captureLocalResult, localEpochStopReason,
+  observeLocalFailure, requireLocalActivation,
+} from './activation.ts'
 import type { Activation, ActivationResource, LocalActivation } from './activation.ts'
 
 /** Inputs shared by model steering and human prompt delivery. */
@@ -165,11 +169,13 @@ export class SubagentManager {
    * @param ctx - context providing Agents, Sessions, and teardown ownership.
    * @param host - descriptor reads and lifecycle publication owned by the service.
    * @param maxActiveSubagents - the current configured child capacity.
+   * @param maxAutoContinuations - the current configured automatic continuation budget.
    */
   constructor(
     private readonly ctx: Context,
     private readonly host: SubagentHost,
     private readonly maxActiveSubagents: () => number,
+    private readonly maxAutoContinuations: () => number,
   ) {
     // Drain managed instances before Cordis releases their owning scope.
     const scope = ctx.plugin(function activationOwner() {})
@@ -907,6 +913,7 @@ export class SubagentManager {
         outputStart: handle.agent.session.seq,
         structured,
         failureAt: undefined,
+        autoContinuations: 0,
         poke: Promise.withResolvers<void>(),
         omitClosingText: false,
       }
@@ -1010,9 +1017,11 @@ export class SubagentManager {
         const idleObservation = activation.poke
         await activation.handle.agent.whenIdle()
         if (activation.closing !== undefined) return
-        const readiness = await this.locks.run(activation.childId, () => Promise.resolve(
-          this.settlementState(activation, idleObservation),
-        ))
+        const readiness = await this.locks.run(activation.childId, () => {
+          const state = this.settlementState(activation, idleObservation)
+          if (state !== 'ready') return Promise.resolve(state)
+          return Promise.resolve(this.autoContinueLocal(activation) ? 'retry' : state)
+        })
         if (readiness === 'closed') return
         if (readiness === 'retry') continue
         if (readiness === 'wait') {
@@ -1150,6 +1159,30 @@ export class SubagentManager {
     if (resultFailure === undefined) activation.result.resolve(result)
     else activation.result.reject(resultFailure.error)
     if (failure !== undefined) throw failure
+  }
+
+  /**
+   * Start one automatic continuation turn when a local child ended at the
+   * output token limit and its configured budget allows it.
+   * @param activation - the idle local activation being considered for settlement.
+   * @returns whether a continuation turn was scheduled.
+   */
+  private autoContinueLocal(activation: LocalActivation): boolean {
+    const limit = this.maxAutoContinuations()
+    if (limit <= 0 || activation.autoContinuations >= limit) return false
+    if (activation.structured?.acceptsInput() === false) return false
+    if (localEpochStopReason(activation) !== 'max-tokens') return false
+    const attempt = activation.autoContinuations + 1
+    try {
+      activation.handle.agent.followup(createAutoContinuationMessage(attempt, limit))
+    } catch (error: unknown) {
+      this.ctx.logger.warn(
+        `subagent "${activation.childId}" automatic continuation was not scheduled: ${errorChain(error)}`,
+      )
+      return false
+    }
+    activation.autoContinuations = attempt
+    return true
   }
 
   /** Deliver the captured execution result to the durable direct parent after cleanup. */

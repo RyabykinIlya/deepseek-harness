@@ -83,7 +83,12 @@ afterEach(async () => {
 /** Boot the full continuable stack: loop, persistence, providers, and subagents. */
 async function setupWith(
   adapter: LlmAdapter,
-  options: { persistence?: boolean; sessionQuery?: boolean; maxActiveSubagents?: number } = {},
+  options: {
+    persistence?: boolean
+    sessionQuery?: boolean
+    maxActiveSubagents?: number
+    maxAutoContinuations?: number
+  } = {},
 ) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
@@ -103,8 +108,10 @@ async function setupWith(
   if (options.sessionQuery !== false) await ctx.plugin(TestSessionQuery)
   await mountWorkingDirectoryFixture(ctx)
   if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
-  subagentConfigs.set(ctx, await liveConfig(ctx, SubagentRuntime,
-    options.maxActiveSubagents === undefined ? {} : { maxActiveSubagents: options.maxActiveSubagents }))
+  subagentConfigs.set(ctx, await liveConfig(ctx, SubagentRuntime, {
+    ...options.maxActiveSubagents === undefined ? {} : { maxActiveSubagents: options.maxActiveSubagents },
+    ...options.maxAutoContinuations === undefined ? {} : { maxAutoContinuations: options.maxAutoContinuations },
+  }))
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -2092,7 +2099,7 @@ describe('continuable review regressions', () => {
         { type: 'text-delta', index: 0, text: 'partial' },
         { type: 'block-end', index: 0, block: { type: 'text', text: 'partial' } },
         { type: 'finish', reason: { kind: 'max-tokens' } }],
-    ]))
+    ]), { maxAutoContinuations: 0 })
     const ends: SubagentRunEndInfo[] = []
     ctx.on('subagent/end', (info) => { ends.push(info) })
 
@@ -2102,6 +2109,50 @@ describe('continuable review regressions', () => {
     await vi.waitFor(() => { expect(ends).toHaveLength(1) })
     // Deriving this from disposal success would report the failure as completed.
     expect(ends[0]!.stopReason).toBe('max-tokens')
+  })
+
+  it('automatically continues a local child cut off at the output token limit', async () => {
+    const { ctx, parent, adapter } = await setup([maxTokensResponse('partial'), textResponse('finished')])
+    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'caller' })
+    try {
+      await expect(started.result).resolves.toMatchObject({
+        stopReason: 'completed',
+        output: [{ type: 'text', text: 'finished' }],
+      })
+      expect(adapter.requests).toHaveLength(2)
+      const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
+      const continuations = loaded.events.flatMap(event =>
+        event.type === 'user/message' && 'source' in event.data
+        && event.data.source.kind === 'subagent-continuation' ? [event.data.source] : [])
+      expect(continuations).toHaveLength(1)
+      expect(continuations[0]).toMatchObject({
+        kind: 'subagent-continuation', form: 'notice', attempt: 1, maxAttempts: 5,
+      })
+    } finally {
+      await started.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('stops automatic continuation after the configured budget and reports max-tokens', async () => {
+    const adapter = new MockAdapter([
+      maxTokensResponse('first'), maxTokensResponse('second'), maxTokensResponse('third'),
+    ])
+    const { ctx, parent } = await setupWith(adapter, { maxAutoContinuations: 1 })
+    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'caller' })
+    try {
+      await expect(started.result).resolves.toMatchObject({ stopReason: 'max-tokens' })
+      expect(adapter.requests).toHaveLength(2)
+      const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
+      const continuations = loaded.events.flatMap(event =>
+        event.type === 'user/message' && 'source' in event.data
+        && event.data.source.kind === 'subagent-continuation' ? [event.data.source] : [])
+      expect(continuations).toHaveLength(1)
+      expect(continuations[0]).toMatchObject({ attempt: 1, maxAttempts: 1 })
+    } finally {
+      await started.dispose()
+      await ctx.fiber.dispose()
+    }
   })
 
   it.each(['turn/start', 'turn/end'] as const)('settles a local child whose first %s append fails', async (failedEvent) => {
@@ -2262,7 +2313,7 @@ describe('continuable review regressions', () => {
     // A tool-only max-tokens step records an empty assistant/message for
     // usage. The terminal event retains the previous assistant content,
     // including its tool call but not the intervening tool result.
-    const { ctx, parent } = await setup([
+    const adapter = new MockAdapter([
       toolCallResponse('t1', 'noop', {}, 'partial one'),
       [
         { type: 'block-start', index: 0, blockType: 'tool-call' },
@@ -2272,6 +2323,7 @@ describe('continuable review regressions', () => {
         { type: 'finish', reason: { kind: 'max-tokens' } },
       ],
     ])
+    const { ctx, parent } = await setupWith(adapter, { maxAutoContinuations: 0 })
     ctx.tools.register(defineTool({
       name: 'noop',
       description: 'does nothing',
@@ -3117,13 +3169,13 @@ describe('continuable settlement delivery', () => {
   })
 
   it('delivers the terminal reason when the child never had a chance to report', async () => {
-    const { ctx, parent } = await setup([maxTokensResponse('half an ans'), textResponse('parent ack')])
+    const { ctx, parent } = await setupWith(new MockAdapter([maxTokensResponse('half an ans'), textResponse('parent ack')]), { maxAutoContinuations: 0 })
     const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
     await waitNoActivation(ctx, started.childId)
 
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} ran out of room before it finished.\nIts closing message:\nhalf an ans`,
+      `Background subagent ${started.name} ran out of room before it finished. Send it a message to continue from where it stopped instead of starting a new one.\nIts closing message:\nhalf an ans`,
     )
   })
 

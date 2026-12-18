@@ -20,7 +20,7 @@
   - text: 子智能体已达 token 上限
   - time: {{clock}}
 - paragraph: 这条通知触发了本轮回复。
-- text: Background subagent agent-1 ran out of room before it finished.Its closing message:## Research result The original child reply stays available.
+- text: Background subagent agent-1 ran out of room before it finished. Send it a message to continue from where it stopped instead of starting a new one.Its closing message:## Research result The original child reply stays available.
 
 - button "子智能体拒绝执行 {{clock}}" [expanded]:
   - text: 子智能体拒绝执行

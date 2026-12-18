@@ -62,6 +62,10 @@ export function turnTriggerDetails(node: ContextMessageNode): {
       title = subagentTitle(source.stopReason)
       icon = 'subagent'
       break
+    case 'subagent-continuation':
+      title = 'message.continuation.requested'
+      icon = 'continue'
+      break
     case 'webhook': {
       const github = field(source, 'provider') === 'github'
       title = github ? 'message.trigger.github' : 'message.trigger.webhook'

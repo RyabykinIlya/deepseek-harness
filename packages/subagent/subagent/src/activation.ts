@@ -74,6 +74,8 @@ export type ActivationResource =
     readonly structured: StructuredAttachment | undefined
     /** Latest live failure not superseded by a later committed turn ending. */
     failureAt: SessionLogOffset | undefined
+    /** Automatic continuations started for this activation's output-limit endings. */
+    autoContinuations: number
     /** Renewed when local settlement must recheck input. */
     poke: PromiseWithResolvers<void>
     /**
@@ -138,6 +140,20 @@ export function observeLocalFailure(activation: LocalActivation, wake: () => voi
       activation.failureAt = undefined
     }
   })
+}
+
+/**
+ * Read the stop reason of the local activation's current epoch without
+ * capturing its output. Used by settlement to decide whether an output-limit
+ * ending should start another turn.
+ * @param activation - the idle local activation being considered for settlement.
+ * @returns the epoch stop reason; `error` when a retained failure is unresolved.
+ */
+export function localEpochStopReason(activation: LocalActivation): SubagentResult['stopReason'] {
+  if (activation.failureAt !== undefined) return 'error'
+  // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+  const events = activation.handle.agent.session.snapshotEvents(activation.outputStart)
+  return epochStopReason(events)
 }
 
 /**
