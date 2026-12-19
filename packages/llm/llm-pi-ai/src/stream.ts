@@ -63,6 +63,10 @@ function classifyPiAiError(message: string): BuiltinLlmFailureCode {
   if (/\b413\b/.test(statusSource) || /failed to buffer the request body:\s*length limit exceeded|payload too large|request body too large/i.test(message)) return 'INVALID_REQUEST'
   if (/\b400\b/.test(statusSource) || /invalid.?request/i.test(message)) return 'INVALID_REQUEST'
   if (/\b5\d\d\b/.test(statusSource)) return 'SERVER'
+  // Some gateways report a 5xx as prose with no status token
+  // ("internal server error: Retry once…"); the wording still names a
+  // transient server fault that a retry can recover.
+  if (/\binternal server error\b|\bservice unavailable\b|\bbad gateway\b|\boverloaded(?:_error)?\b/i.test(message)) return 'SERVER'
   if (/\btime(?:d)?\s*out\b|timeout/i.test(message)) return 'TIMEOUT'
   // A stream truncated before the provider's terminal event: each pi-ai provider
   // throws its own wording when the wire closes mid-response without a terminal
